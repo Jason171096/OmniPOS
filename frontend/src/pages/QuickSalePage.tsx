@@ -4,8 +4,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Minus,
-  Plus,
   Share2,
   ShoppingBag,
   Trash2,
@@ -14,8 +12,10 @@ import {
 import { formatCurrency, formatDateTime, translatePaymentMethod } from '../api/client';
 import { productsApi } from '../api/products';
 import type { ProductDto, SaleDto } from '../api/types';
+import { getCategoryChipClassName } from '../components/common/ProductCard';
 import { useToast } from '../components/common/Toast';
 import { CheckoutModal } from '../components/pos/CheckoutModal';
+import { SaleProductCard } from '../components/pos/SaleProductCard';
 import { useStore } from '../context/StoreContext';
 
 export function QuickSalePage() {
@@ -200,26 +200,20 @@ export function QuickSalePage() {
                   key={cat}
                   type="button"
                   onClick={() => setSelectedCategory(cat)}
-                  className={`min-h-[40px] shrink-0 rounded-full px-4 py-2 text-xs font-bold transition touch-manipulation ${
-                    active
-                      ? isT1
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'bg-emerald-600 text-white shadow-sm'
-                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                  }`}
+                  className={getCategoryChipClassName(active, isT1)}
                 >
-                  {cat === 'ALL' ? 'Todas' : cat}
+                  {cat === 'ALL' ? 'Todas las categorías' : cat}
                 </button>
               );
             })}
           </div>
 
           {isLoading ? (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3">
               {Array.from({ length: 6 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white p-4"
+                  className="h-52 animate-pulse rounded-2xl border border-slate-100 bg-white p-5"
                 />
               ))}
             </div>
@@ -231,100 +225,18 @@ export function QuickSalePage() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3">
               {filteredProducts.map((product) => {
-                const stock = product.stockOnHand ?? 0;
-                const reorder = product.reorderPoint ?? 5;
                 const inCartQty = cart.find((c) => c.product.id === product.id)?.quantity ?? 0;
-                const remaining = stock - inCartQty;
-                const outOfStock = remaining <= 0;
-
-                const stockBadge =
-                  stock <= 0 ? (
-                    <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
-                      Agotado
-                    </span>
-                  ) : stock <= reorder ? (
-                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                      Stock bajo: {stock}
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
-                      Disp: {stock}
-                    </span>
-                  );
-
                 return (
-                  <div
+                  <SaleProductCard
                     key={product.id}
-                    className={`flex flex-col justify-between gap-3 rounded-2xl border bg-white p-4 shadow-sm transition ${
-                      stock <= 0 ? 'border-slate-200 opacity-65' : 'border-slate-200'
-                    }`}
-                  >
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] font-bold text-slate-400">
-                          {product.sku}
-                        </span>
-                        {stockBadge}
-                      </div>
-                      <h3 className="line-clamp-2 text-sm font-bold leading-snug text-slate-900">
-                        {product.name}
-                      </h3>
-                      <span className="mt-0.5 inline-block text-[11px] text-slate-400">
-                        {product.category}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                      <span className="text-base font-extrabold text-slate-900">
-                        {formatCurrency(product.salePrice)}
-                      </span>
-
-                      {inCartQty > 0 ? (
-                        <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
-                          <button
-                            type="button"
-                            onClick={() => handleStepQty(product, inCartQty, -1)}
-                            className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-slate-700 shadow-sm active:bg-slate-200"
-                            aria-label="Restar unidad"
-                          >
-                            <Minus className="h-4 w-4" />
-                          </button>
-                          <span className="w-7 text-center text-sm font-extrabold text-slate-900">
-                            {inCartQty}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={outOfStock}
-                            onClick={() => handleStepQty(product, inCartQty, 1)}
-                            className={`flex h-10 w-10 items-center justify-center rounded-lg text-white shadow-sm disabled:bg-slate-200 disabled:text-slate-400 ${
-                              isT1 ? 'bg-indigo-600' : 'bg-emerald-600'
-                            }`}
-                            aria-label="Sumar unidad"
-                          >
-                            <Plus className="h-4 w-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={outOfStock}
-                          onClick={() => handleAdd(product)}
-                          className={`flex min-h-12 items-center gap-1.5 rounded-xl px-4 text-xs font-bold transition touch-manipulation ${
-                            outOfStock
-                              ? 'cursor-not-allowed bg-slate-100 text-slate-400'
-                              : isT1
-                                ? 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700'
-                                : 'bg-emerald-600 text-white shadow-sm hover:bg-emerald-700'
-                          }`}
-                        >
-                          <Plus className="h-4 w-4" />
-                          <span>Agregar</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                    product={product}
+                    inCartQty={inCartQty}
+                    isT1={isT1}
+                    onAdd={handleAdd}
+                    onStepQty={handleStepQty}
+                  />
                 );
               })}
             </div>
@@ -364,7 +276,7 @@ export function QuickSalePage() {
                 <ShoppingBag className="mx-auto h-9 w-9 text-slate-300" />
                 <p className="text-xs font-semibold">Sin artículos seleccionados</p>
                 <p className="text-[11px]">
-                  Toca "+ Agregar" en cualquier producto para registrar la salida.
+                  Toca &quot;+ Agregar al carrito&quot; en cualquier producto para registrar la salida.
                 </p>
               </div>
             ) : (

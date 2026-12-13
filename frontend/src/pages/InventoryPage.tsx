@@ -6,6 +6,7 @@ import { inventoryApi } from '../api/inventory';
 import { productsApi } from '../api/products';
 import type { StoreInventoryDto } from '../api/types';
 import { Modal } from '../components/common/Modal';
+import { getCategoryChipClassName } from '../components/common/ProductCard';
 import { useToast } from '../components/common/Toast';
 import { StockCard } from '../components/inventory/StockCard';
 import { useStore } from '../context/StoreContext';
@@ -221,13 +222,7 @@ export function InventoryPage() {
               key={cat}
               type="button"
               onClick={() => setSelectedCategory(cat)}
-              className={`min-h-[40px] shrink-0 rounded-full px-4 py-2 text-xs font-bold transition touch-manipulation ${
-                active
-                  ? isT1
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-emerald-600 text-white shadow-sm'
-                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-              }`}
+              className={getCategoryChipClassName(active, isT1)}
             >
               {cat === 'ALL' ? 'Todas las categorías' : cat}
             </button>
