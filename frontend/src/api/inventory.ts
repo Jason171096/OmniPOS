@@ -9,8 +9,11 @@ import type {
 export const inventoryApi = {
   listByStore: (params: { storeId: string; search?: string; lowStockOnly?: boolean }) => {
     const qs = new URLSearchParams({ storeId: params.storeId });
-    if (params.search) qs.set('search', params.search);
-    if (params.lowStockOnly) qs.set('lowStockOnly', 'true');
+    const search = params.search?.trim();
+    if (search) qs.set('search', search);
+    if (typeof params.lowStockOnly === 'boolean') {
+      qs.set('lowStockOnly', String(params.lowStockOnly));
+    }
     return apiFetch<StoreInventoryDto[]>(`/api/inventory?${qs.toString()}`);
   },
   restock: (payload: RestockInventoryRequest) =>
@@ -25,8 +28,11 @@ export const inventoryApi = {
     }),
   ledger: (params: { storeId: string; productId?: string; limit?: number }) => {
     const qs = new URLSearchParams({ storeId: params.storeId });
-    if (params.productId) qs.set('productId', params.productId);
-    if (params.limit) qs.set('limit', String(params.limit));
+    const productId = params.productId?.trim();
+    if (productId) qs.set('productId', productId);
+    if (typeof params.limit === 'number' && Number.isFinite(params.limit)) {
+      qs.set('limit', String(params.limit));
+    }
     return apiFetch<InventoryLedgerDto[]>(`/api/inventory/ledger?${qs.toString()}`);
   },
 };

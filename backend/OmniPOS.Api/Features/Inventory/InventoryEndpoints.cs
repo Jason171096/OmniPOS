@@ -14,9 +14,9 @@ public static class InventoryEndpoints
         inventory.MapGet("/", async (
             [FromQuery] Guid storeId,
             [FromQuery] string? search,
-            [FromQuery] bool lowStockOnly,
             OmniPosDbContext db,
-            CancellationToken ct) =>
+            [FromQuery] bool lowStockOnly = false,
+            CancellationToken ct = default) =>
         {
             if (storeId == Guid.Empty)
             {

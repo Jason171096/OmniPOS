@@ -16,9 +16,9 @@ public static class ProductEndpoints
             [FromQuery] Guid? storeId,
             [FromQuery] string? search,
             [FromQuery] string? category,
-            [FromQuery] bool includeInactive,
             OmniPosDbContext db,
-            CancellationToken ct) =>
+            [FromQuery] bool includeInactive = false,
+            CancellationToken ct = default) =>
         {
             if (storeId.HasValue)
             {
