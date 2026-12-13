@@ -50,13 +50,17 @@ multi-store/
 │   │       └── Analytics/                  # KPIs brutos/netos, desglose de pagos, top productos y comparativa
 │   └── OmniPOS.Tests/                      # Pruebas automatizadas de dominio y reglas críticas
 └── frontend/
+    ├── .env.example                        # Plantilla documentada de VITE_API_URL para desarrollo y producción
+    ├── .env.production                     # Variable VITE_API_URL para builds de producción (ignorada por .gitignore)
     ├── package.json
     ├── index.html                          # Meta tags PWA móviles (maximum-scale=1, user-scalable=no, apple-touch-icon)
     ├── vite.config.ts                      # Vite + VitePWA (manifest.webmanifest "OmniPOS Inventario" y Service Worker Workbox)
     ├── public/
+    │   ├── _redirects                      # Regla SPA de Netlify (/* -> /index.html 200) para evitar 404 al recargar rutas
     │   └── icons/                          # Íconos PWA SVG y PNG (192x192, 512x512, apple-touch-icon 180x180)
     └── src/
-        ├── api/                            # Cliente HTTP tipado y módulos API por dominio
+        ├── vite-env.d.ts                   # Tipos de Vite y definición de import.meta.env.VITE_API_URL
+        ├── api/                            # Cliente HTTP centralizado (client.ts con API_BASE_URL) y módulos por dominio
         ├── context/                        # StoreContext (sucursal activa, búsqueda global y carritos en memoria por tienda)
         ├── components/
         │   ├── common/                     # Modales adaptativos y notificaciones Toast flotantes
@@ -293,7 +297,7 @@ Todos los endpoints están documentados en Swagger/OpenAPI (`/swagger`).
 
 ---
 
-## 6. Despliegue en Producción (Railway + Docker)
+## 6. Despliegue en Producción (Railway + Netlify)
 
 El backend `OmniPOS.Api` está preparado para desplegarse como contenedor independiente en **Railway** conectado a una instancia administrada de **PostgreSQL**, manteniendo compatibilidad total con `appsettings.Development.json` en desarrollo local.
 
@@ -313,3 +317,8 @@ El backend `OmniPOS.Api` está preparado para desplegarse como contenedor indepe
 ### Arranque Automático y Healthcheck
 - **Migraciones y Seed al Arrancar:** Al iniciar (controlado por `Database:AutoMigrateAndSeed`, activo por defecto en `true`), `Program.cs` abre un `IServiceScope`, ejecuta `db.Database.MigrateAsync()` sobre PostgreSQL e invoca `DbSeeder.SeedAsync(db)` de forma idempotente para garantizar el esquema y las sucursales iniciales (`Tienda 1 - Centro` y `Tienda 2 - Norte`).
 - **Healthcheck (`GET /health`):** Activo en producción sin autenticación ni redirección HTTPS forzada, retornando HTTP `200 OK` para la validación de salud del contenedor en Railway.
+
+### Despliegue del Frontend en Netlify (SPA / PWA)
+- **Variable de entorno `VITE_API_URL`:** Toda la capa HTTP del frontend (`storesApi`, `productsApi`, `inventoryApi`, `salesApi`, `cashRegisterApi` y `analyticsApi`) consume `apiFetch` en `frontend/src/api/client.ts`, que centraliza `API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5050').replace(/\/$/, '')` (tipada en `frontend/src/vite-env.d.ts` y documentada en `frontend/.env.example`).
+- **Configuración de producción:** `frontend/.env.production` fija `VITE_API_URL` hacia el servicio de Railway (`https://omnipos-production-c4cee551.up.railway.app`, sin `/` final). Debido a que `.gitignore` excluye `.env.*`, en despliegues desde Git en Netlify se debe definir también `VITE_API_URL` en las variables de entorno del sitio en Netlify (y registrar la URL de Netlify en `FRONTEND_URL` del backend en Railway para CORS).
+- **Enrutamiento SPA (`frontend/public/_redirects`):** Define `/*    /index.html   200` (archivo sin extensión `.txt`). Al ejecutar `npm run build` (`tsc -b && vite build`) dentro de `frontend/`, Vite genera `frontend/dist/index.html` y copia `_redirects` a `frontend/dist/_redirects` para evitar errores 404 al recargar rutas en Netlify.
