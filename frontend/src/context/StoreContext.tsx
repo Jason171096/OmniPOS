@@ -10,10 +10,35 @@ export interface CartItem {
 
 export type AppTab = 'inventory' | 'quick-sale' | 'kardex';
 
+const ACTIVE_STORE_STORAGE_KEY = 'omnipos_active_store_id';
+
+function readStoredStoreId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const value = window.localStorage.getItem(ACTIVE_STORE_STORAGE_KEY)?.trim();
+    return value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredStoreId(storeId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (storeId) {
+      window.localStorage.setItem(ACTIVE_STORE_STORAGE_KEY, storeId);
+    } else {
+      window.localStorage.removeItem(ACTIVE_STORE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted browsing contexts
+  }
+}
+
 interface StoreContextValue {
   stores: StoreDto[];
   activeStore: StoreDto | null;
-  activeStoreId: string;
+  activeStoreId: string | null;
   isT1: boolean;
   setActiveStoreId: (storeId: string) => void;
   isLoadingStores: boolean;
@@ -33,13 +58,13 @@ interface StoreContextValue {
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [selectedStoreId, setSelectedStoreId] = useState<string>('');
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() => readStoredStoreId());
   const [activeTab, setActiveTab] = useState<AppTab>('inventory');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [cartsByStore, setCartsByStore] = useState<Record<string, CartItem[]>>({});
 
   const {
-    data: stores = [],
+    data: storesData,
     isLoading: isLoadingStores,
     error: storesError,
     refetch: refetchStores,
@@ -49,24 +74,47 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     retry: 1,
   });
 
+  const stores = useMemo(() => storesData ?? [], [storesData]);
+
   useEffect(() => {
-    if (stores.length === 0) return;
-    const exists = stores.some((s) => s.id === selectedStoreId);
-    if (!exists) {
-      setSelectedStoreId(stores[0].id);
+    if (isLoadingStores || storesData === undefined) return;
+
+    if (storesData.length === 0) {
+      if (selectedStoreId !== null) {
+        setSelectedStoreId(null);
+      }
+      writeStoredStoreId(null);
+      return;
     }
-  }, [stores, selectedStoreId]);
+
+    const exists =
+      selectedStoreId !== null && storesData.some((store) => store.id === selectedStoreId);
+
+    if (!exists) {
+      const fallbackStoreId = storesData[0].id;
+      setSelectedStoreId(fallbackStoreId);
+      writeStoredStoreId(fallbackStoreId);
+      return;
+    }
+
+    if (readStoredStoreId() !== selectedStoreId) {
+      writeStoredStoreId(selectedStoreId);
+    }
+  }, [isLoadingStores, storesData, selectedStoreId]);
 
   const setActiveStoreId = (storeId: string) => {
     setSelectedStoreId(storeId);
+    writeStoredStoreId(storeId);
   };
 
-  const activeStore = useMemo(
-    () => stores.find((s) => s.id === selectedStoreId) ?? stores[0] ?? null,
-    [stores, selectedStoreId]
-  );
+  const activeStore = useMemo(() => {
+    if (isLoadingStores || storesData === undefined || !selectedStoreId) {
+      return null;
+    }
+    return storesData.find((store) => store.id === selectedStoreId) ?? null;
+  }, [isLoadingStores, storesData, selectedStoreId]);
 
-  const effectiveStoreId = activeStore?.id ?? '';
+  const effectiveStoreId = activeStore?.id ?? null;
   const isT1 = (activeStore?.code ?? 'T1').toUpperCase() === 'T1';
 
   const cart = useMemo(

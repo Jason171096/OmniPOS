@@ -22,6 +22,7 @@ export function QuickSalePage() {
   const {
     activeStore,
     activeStoreId,
+    isLoadingStores,
     isT1,
     searchQuery,
     cart,
@@ -39,8 +40,8 @@ export function QuickSalePage() {
 
   const { data: products = [], isLoading } = useQuery({
     queryKey: ['products', activeStoreId],
-    queryFn: () => productsApi.list({ storeId: activeStoreId }),
-    enabled: Boolean(activeStoreId),
+    queryFn: () => productsApi.list({ storeId: activeStoreId! }),
+    enabled: !isLoadingStores && Boolean(activeStoreId),
   });
 
   const categories = useMemo(() => {
@@ -142,7 +143,7 @@ export function QuickSalePage() {
     });
   };
 
-  if (!activeStore) return null;
+  if (!activeStore || !activeStoreId) return null;
 
   const defaultOperator = isT1 ? 'Ana Martínez' : 'Carlos Mendoza';
   const nextFolio = `${activeStore.folioPrefix}${String(activeStore.nextFolioNumber).padStart(6, '0')}`;

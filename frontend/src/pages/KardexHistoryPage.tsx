@@ -24,7 +24,7 @@ import { useToast } from '../components/common/Toast';
 import { useStore } from '../context/StoreContext';
 
 export function KardexHistoryPage() {
-  const { activeStore, activeStoreId, isT1, searchQuery } = useStore();
+  const { activeStore, activeStoreId, isLoadingStores, isT1, searchQuery } = useStore();
   const queryClient = useQueryClient();
   const { notify } = useToast();
 
@@ -37,18 +37,18 @@ export function KardexHistoryPage() {
     queryKey: ['sales', activeStoreId, statusFilter, searchQuery],
     queryFn: () =>
       salesApi.list({
-        storeId: activeStoreId,
+        storeId: activeStoreId!,
         status: statusFilter === 'ALL' ? undefined : statusFilter,
         search: searchQuery.trim() || undefined,
         limit: 100,
       }),
-    enabled: Boolean(activeStoreId),
+    enabled: !isLoadingStores && Boolean(activeStoreId),
   });
 
   const { data: ledger = [], isLoading: isLoadingLedger } = useQuery({
     queryKey: ['inventory-ledger', activeStoreId],
-    queryFn: () => inventoryApi.ledger({ storeId: activeStoreId, limit: 150 }),
-    enabled: Boolean(activeStoreId),
+    queryFn: () => inventoryApi.ledger({ storeId: activeStoreId!, limit: 150 }),
+    enabled: !isLoadingStores && Boolean(activeStoreId),
   });
 
   const filteredLedger = useMemo(() => {
@@ -129,7 +129,7 @@ export function KardexHistoryPage() {
     }
   };
 
-  if (!activeStore) return null;
+  if (!activeStore || !activeStoreId) return null;
 
   return (
     <div className="space-y-4">

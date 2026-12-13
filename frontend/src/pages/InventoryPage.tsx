@@ -11,7 +11,7 @@ import { StockCard } from '../components/inventory/StockCard';
 import { useStore } from '../context/StoreContext';
 
 export function InventoryPage() {
-  const { activeStore, activeStoreId, isT1, stores, searchQuery } = useStore();
+  const { activeStore, activeStoreId, isLoadingStores, isT1, stores, searchQuery } = useStore();
   const queryClient = useQueryClient();
   const { notify } = useToast();
 
@@ -49,8 +49,8 @@ export function InventoryPage() {
 
   const { data: inventory = [], isLoading } = useQuery({
     queryKey: ['inventory', activeStoreId],
-    queryFn: () => inventoryApi.listByStore({ storeId: activeStoreId }),
-    enabled: Boolean(activeStoreId),
+    queryFn: () => inventoryApi.listByStore({ storeId: activeStoreId! }),
+    enabled: !isLoadingStores && Boolean(activeStoreId),
   });
 
   const categories = useMemo(() => {
@@ -173,7 +173,7 @@ export function InventoryPage() {
     });
   };
 
-  if (!activeStore) return null;
+  if (!activeStore || !activeStoreId) return null;
 
   const adjustQtyParsed = Math.max(0, Number.parseInt(adjustQty, 10) || 0);
   const adjustDelta = adjustTarget ? adjustQtyParsed - adjustTarget.quantityOnHand : 0;
