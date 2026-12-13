@@ -23,12 +23,14 @@
 ```text
 multi-store/
 ├── ARCHITECTURE.md                         # Documentación viva de arquitectura y modelo de datos
+├── Dockerfile                              # Build multi-etapa .NET 8 para producción en Railway
+├── .dockerignore                           # Exclusiones del contexto Docker (bin/, obj/, node_modules/, .git/, .vs/)
 ├── OmniPOS.sln                             # Solución .NET
 ├── docker-compose.yml                      # Servicio PostgreSQL 16 para desarrollo local
 ├── .gitignore
 ├── backend/
 │   ├── OmniPOS.Api/
-│   │   ├── Program.cs                      # Composición, DI, Swagger, CORS, JSON enums y mapeo de endpoints
+│   │   ├── Program.cs                      # Composición, DI, Swagger, CORS (FRONTEND_URL), PostgreSQL (DATABASE_URL), puerto (PORT), migraciones/seed y /health
 │   │   ├── appsettings.json
 │   │   ├── Common/
 │   │   │   ├── ApiErrors.cs                # Excepciones de dominio (ConflictDomainException, NotFoundException, ValidationDomainException) y ProblemDetails
@@ -287,4 +289,27 @@ Todos los endpoints están documentados en Swagger/OpenAPI (`/swagger`).
 | **CashRegister** | `POST /api/cash-registers/{id}/movements` | Registra entrada (`CashIn`) o salida (`CashOut`) manual en un turno abierto. |
 | **CashRegister** | `POST /api/cash-registers/{id}/close` | Realiza el corte de caja calculando esperado vs contado físico y guardando la diferencia. |
 | **Analytics** | `GET /api/analytics/summary?storeId=&from=&to=` | Devuelve ventas brutas, utilidad neta (`PrecioVenta - CostoCompra`), ticket promedio, desglose por método de pago, top productos y comparativa por tienda. |
-| **System** | `GET /health` | Verifica disponibilidad del servicio `OmniPOS.Api`. |
+| **System** | `GET /health` | Verifica disponibilidad del servicio `OmniPOS.Api` (retorna HTTP `200 OK` en desarrollo y producción). |
+
+---
+
+## 6. Despliegue en Producción (Railway + Docker)
+
+El backend `OmniPOS.Api` está preparado para desplegarse como contenedor independiente en **Railway** conectado a una instancia administrada de **PostgreSQL**, manteniendo compatibilidad total con `appsettings.Development.json` en desarrollo local.
+
+### Contenedor Docker Multi-Etapa (`./Dockerfile` y `./.dockerignore`)
+1. **Etapa `build` (`mcr.microsoft.com/dotnet/sdk:8.0`):** Copia `backend/OmniPOS.Api/OmniPOS.Api.csproj`, ejecuta `dotnet restore`, copia el código fuente de `backend/` y publica en modo `Release` hacia `/app/publish` (`/p:UseAppHost=false`).
+2. **Etapa `final` (`mcr.microsoft.com/dotnet/aspnet:8.0`):** Copia `/app/publish` en `/app`, configura `ENV ASPNETCORE_URLS=http://+:${PORT:-8080}` y arranca con `ENTRYPOINT ["dotnet", "OmniPOS.Api.dll"]`.
+3. **Contexto limpio (`.dockerignore`):** Excluye `bin/`, `obj/`, `node_modules/`, `.git/`, `.vs/`, artefactos de frontend (`frontend/dist/`, `frontend/.vite/`) y archivos `.env`.
+
+### Variables de Entorno en Railway
+
+| Variable | Obligatoria | Comportamiento en `Program.cs` | Respaldo Local |
+| :--- | :--- | :--- | :--- |
+| **`DATABASE_URL`** | Sí (Prod) | Si existe en formato URI (`postgresql://user:pass@host:port/db` o `postgres://...`), se convierte automáticamente al formato clave-valor de `Npgsql` (`Host=...;Port=...;Database=...;Username=...;Password=...;SSL Mode=Require;Trust Server Certificate=true`). | `ConnectionStrings:DefaultConnection` (`appsettings.json`) |
+| **`PORT`** | Inyectada por Railway | Kestrel escucha dinámicamente en `http://+:{PORT}` (combinando `ENV ASPNETCORE_URLS=http://+:${PORT:-8080}` y lectura directa de `PORT` al iniciar). | `8080` en Docker / `launchSettings.json` (`5050`) local |
+| **`FRONTEND_URL`** | Sí (Prod) | Orígenes permitidos en la política CORS `FrontendPolicy` (`AllowAnyHeader()`, `AllowAnyMethod()`). Soporta múltiples orígenes separados por coma y normaliza barras finales. | `Cors:AllowedOrigins` / `http://localhost:5173` |
+
+### Arranque Automático y Healthcheck
+- **Migraciones y Seed al Arrancar:** Al iniciar (controlado por `Database:AutoMigrateAndSeed`, activo por defecto en `true`), `Program.cs` abre un `IServiceScope`, ejecuta `db.Database.MigrateAsync()` sobre PostgreSQL e invoca `DbSeeder.SeedAsync(db)` de forma idempotente para garantizar el esquema y las sucursales iniciales (`Tienda 1 - Centro` y `Tienda 2 - Norte`).
+- **Healthcheck (`GET /health`):** Activo en producción sin autenticación ni redirección HTTPS forzada, retornando HTTP `200 OK` para la validación de salud del contenedor en Railway.
