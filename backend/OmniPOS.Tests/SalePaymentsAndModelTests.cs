@@ -133,4 +133,23 @@ public sealed class SalePaymentsAndModelTests
     {
         Assert.Equal(expectedSku, ProductEndpoints.FormatSku(sequenceNumber));
     }
+
+    [Fact]
+    public void ProductEndpoints_ValidateUpdateRequest_AllowsZeroCostAndRejectsInvalidPrices()
+    {
+        var categoryId = Guid.NewGuid();
+
+        ProductEndpoints.ValidateUpdateRequest(
+            new UpdateProductRequest("Café Espresso", categoryId, 0m, 340m));
+
+        var negCostEx = Assert.Throws<ValidationDomainException>(() =>
+            ProductEndpoints.ValidateUpdateRequest(
+                new UpdateProductRequest("Café Espresso", categoryId, -1m, 340m)));
+        Assert.Contains("costo", negCostEx.Message, StringComparison.OrdinalIgnoreCase);
+
+        var zeroSaleEx = Assert.Throws<ValidationDomainException>(() =>
+            ProductEndpoints.ValidateUpdateRequest(
+                new UpdateProductRequest("Café Espresso", categoryId, 100m, 0m)));
+        Assert.Contains("venta", zeroSaleEx.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

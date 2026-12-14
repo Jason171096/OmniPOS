@@ -27,8 +27,8 @@ public sealed record CreateProductRequest(
 
 public sealed record UpdateProductRequest(
     string Name,
-    Guid? CategoryId = null,
+    Guid CategoryId,
+    decimal CostPrice,
+    decimal SalePrice,
     string? Description = null,
-    decimal? CostPrice = null,
-    decimal? SalePrice = null,
     bool? IsActive = null);

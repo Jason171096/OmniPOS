@@ -61,10 +61,10 @@ export interface CreateProductRequest {
 
 export interface UpdateProductRequest {
   name: string;
-  categoryId?: string;
+  categoryId: string;
+  costPrice: number;
+  salePrice: number;
   description?: string | null;
-  costPrice?: number;
-  salePrice?: number;
   isActive?: boolean;
 }
 

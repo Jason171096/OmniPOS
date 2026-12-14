@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Boxes, FolderPlus, Plus, Sparkles } from 'lucide-react';
 import { categoriesApi } from '../api/categories';
-import { ApiError } from '../api/client';
+import { ApiError, formatCurrency } from '../api/client';
 import { inventoryApi } from '../api/inventory';
 import { productsApi } from '../api/products';
 import type { StoreInventoryDto } from '../api/types';
@@ -44,10 +44,12 @@ export function InventoryPage() {
   const [newStockT1, setNewStockT1] = useState('10');
   const [newStockT2, setNewStockT2] = useState('10');
 
-  // Modal Editar Producto (Nombre y Categoría)
+  // Modal Editar Producto (Nombre, Categoría y Precios)
   const [editTarget, setEditTarget] = useState<StoreInventoryDto | null>(null);
   const [editName, setEditName] = useState('');
   const [editCategoryId, setEditCategoryId] = useState('');
+  const [editCostPrice, setEditCostPrice] = useState('');
+  const [editSalePrice, setEditSalePrice] = useState('');
 
   // Modal Confirmación Eliminar Producto (Soft Delete)
   const [deleteTarget, setDeleteTarget] = useState<StoreInventoryDto | null>(null);
@@ -193,8 +195,19 @@ export function InventoryPage() {
   });
 
   const updateProductMutation = useMutation({
-    mutationFn: ({ id, name, categoryId }: { id: string; name: string; categoryId: string }) =>
-      productsApi.update(id, { name, categoryId }),
+    mutationFn: ({
+      id,
+      name,
+      categoryId,
+      costPrice,
+      salePrice,
+    }: {
+      id: string;
+      name: string;
+      categoryId: string;
+      costPrice: number;
+      salePrice: number;
+    }) => productsApi.update(id, { name, categoryId, costPrice, salePrice }),
     onSuccess: async (updated) => {
       await Promise.all([
         invalidateInventory(),
@@ -203,7 +216,7 @@ export function InventoryPage() {
       notify({
         variant: 'success',
         title: `Producto "${updated.name}" actualizado`,
-        message: `${updated.sku} · Categoría: ${updated.category}`,
+        message: `${updated.sku} · Venta: ${formatCurrency(updated.salePrice)} · Costo: ${formatCurrency(updated.costPrice)}`,
       });
       setEditTarget(null);
     },
@@ -370,6 +383,8 @@ export function InventoryPage() {
                 setEditTarget(target);
                 setEditName(target.productName);
                 setEditCategoryId(target.categoryId);
+                setEditCostPrice(target.costPrice.toFixed(2));
+                setEditSalePrice(target.salePrice.toFixed(2));
               }}
               onDelete={(target) => setDeleteTarget(target)}
             />
@@ -791,85 +806,176 @@ export function InventoryPage() {
         subtitle={activeStore.name}
         maxWidthClass="max-w-md"
       >
-        {editTarget && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!editCategoryId) return;
-              updateProductMutation.mutate({
-                id: editTarget.productId,
-                name: editName.trim(),
-                categoryId: editCategoryId,
-              });
-            }}
-            className="space-y-4 p-5 text-sm"
-          >
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">
-                Nombre del Producto *
-              </label>
-              <input
-                type="text"
-                required
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                className="min-h-12 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
-              />
-            </div>
+        {editTarget && (() => {
+          const parsedEditCost = Number.parseFloat(editCostPrice);
+          const parsedEditSale = Number.parseFloat(editSalePrice);
+          const hasValidNumbers =
+            Number.isFinite(parsedEditCost) && Number.isFinite(parsedEditSale);
+          const editUnitProfit = hasValidNumbers ? parsedEditSale - parsedEditCost : 0;
+          const isSellingBelowCost = hasValidNumbers && parsedEditSale < parsedEditCost;
 
-            <div>
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <label className="block text-xs font-bold text-slate-600">Categoría *</label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewCategoryName('');
-                    setNewCategoryOpen(true);
-                  }}
-                  className={`text-xs font-bold hover:underline ${
-                    isT1 ? 'text-indigo-600' : 'text-emerald-600'
-                  }`}
-                >
-                  + Nueva categoría
-                </button>
+          return (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!editCategoryId) return;
+                if (!Number.isFinite(parsedEditCost) || parsedEditCost < 0) {
+                  notify({
+                    variant: 'warning',
+                    title: 'Costo inválido',
+                    message: 'El precio de costo debe ser mayor o igual a 0.',
+                  });
+                  return;
+                }
+                if (!Number.isFinite(parsedEditSale) || parsedEditSale <= 0) {
+                  notify({
+                    variant: 'warning',
+                    title: 'Precio de venta inválido',
+                    message: 'El precio de venta debe ser mayor a 0.',
+                  });
+                  return;
+                }
+                updateProductMutation.mutate({
+                  id: editTarget.productId,
+                  name: editName.trim(),
+                  categoryId: editCategoryId,
+                  costPrice: Number(parsedEditCost.toFixed(2)),
+                  salePrice: Number(parsedEditSale.toFixed(2)),
+                });
+              }}
+              className="space-y-4 p-5 text-sm"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Nombre del Producto *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="min-h-12 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
+                />
               </div>
-              <select
-                required
-                value={editCategoryId}
-                onChange={(e) => setEditCategoryId(e.target.value)}
-                className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
-              >
-                <option value="" disabled>
-                  Selecciona una categoría...
-                </option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
 
-            <div className="flex gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditTarget(null)}
-                className="min-h-12 flex-1 rounded-xl border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={updateProductMutation.isPending || !editCategoryId}
-                className={`min-h-12 flex-1 rounded-xl font-bold text-white shadow-sm disabled:opacity-50 ${
-                  isT1 ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-slate-600">Categoría *</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewCategoryName('');
+                      setNewCategoryOpen(true);
+                    }}
+                    className={`text-xs font-bold hover:underline ${
+                      isT1 ? 'text-indigo-600' : 'text-emerald-600'
+                    }`}
+                  >
+                    + Nueva categoría
+                  </button>
+                </div>
+                <select
+                  required
+                  value={editCategoryId}
+                  onChange={(e) => setEditCategoryId(e.target.value)}
+                  className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
+                >
+                  <option value="" disabled>
+                    Selecciona una categoría...
+                  </option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Precio de Costo ($) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    required
+                    min="0"
+                    step="0.01"
+                    value={editCostPrice}
+                    onChange={(e) => setEditCostPrice(e.target.value)}
+                    className="h-12 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Precio de Venta ($) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    required
+                    min="0"
+                    step="0.01"
+                    value={editSalePrice}
+                    onChange={(e) => setEditSalePrice(e.target.value)}
+                    className="h-12 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
+                  />
+                </div>
+              </div>
+
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                  isSellingBelowCost
+                    ? 'border-amber-200 bg-amber-50 text-amber-900'
+                    : 'border-slate-200 bg-slate-50 text-slate-700'
                 }`}
               >
-                {updateProductMutation.isPending ? 'Guardando...' : 'Guardar Cambios'}
-              </button>
-            </div>
-          </form>
-        )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">Ganancia unitaria estimada:</span>
+                  <span
+                    className={`text-sm font-extrabold ${
+                      isSellingBelowCost
+                        ? 'text-amber-800'
+                        : editUnitProfit > 0
+                          ? 'text-emerald-700'
+                          : 'text-slate-800'
+                    }`}
+                  >
+                    {formatCurrency(editUnitProfit)}
+                  </span>
+                </div>
+                {isSellingBelowCost && (
+                  <div className="mt-1.5 flex items-start gap-1.5 font-medium text-amber-800">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>
+                      Advertencia: el precio de venta es menor al precio de costo.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditTarget(null)}
+                  className="min-h-12 flex-1 rounded-xl border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={updateProductMutation.isPending || !editCategoryId}
+                  className={`min-h-12 flex-1 rounded-xl font-bold text-white shadow-sm disabled:opacity-50 ${
+                    isT1 ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
+                >
+                  {updateProductMutation.isPending ? 'Guardando...' : 'Guardar Cambios'}
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </Modal>
 
       {/* Modal Confirmar Eliminación (Soft Delete) */}

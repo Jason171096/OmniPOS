@@ -293,12 +293,37 @@ public static class ProductEndpoints
         return group;
     }
 
+    public static void ValidateUpdateRequest(UpdateProductRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name))
+        {
+            throw new ValidationDomainException("El nombre del producto es obligatorio.");
+        }
+
+        if (request.CategoryId == Guid.Empty)
+        {
+            throw new ValidationDomainException("La categoría seleccionada es obligatoria.");
+        }
+
+        if (request.CostPrice < 0)
+        {
+            throw new ValidationDomainException("El precio de costo no puede ser negativo.");
+        }
+
+        if (request.SalePrice <= 0)
+        {
+            throw new ValidationDomainException("El precio de venta debe ser mayor a 0.");
+        }
+    }
+
     private static async Task<IResult> UpdateProductAsync(
         Guid id,
         UpdateProductRequest request,
         OmniPosDbContext db,
         CancellationToken ct)
     {
+        ValidateUpdateRequest(request);
+
         var product = await db.Products
             .Include(p => p.Category)
             .FirstOrDefaultAsync(p => p.Id == id, ct)
@@ -309,47 +334,17 @@ public static class ProductEndpoints
             throw new NotFoundException($"El producto '{id}' fue eliminado o está inactivo.", "PRODUCT_NOT_FOUND");
         }
 
-        if (string.IsNullOrWhiteSpace(request.Name))
-        {
-            throw new ValidationDomainException("El nombre del producto es obligatorio.");
-        }
+        var category = await db.Categories
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == request.CategoryId && c.IsActive, ct)
+            ?? throw new NotFoundException(
+                $"No se encontró la categoría activa '{request.CategoryId}'.",
+                "CATEGORY_NOT_FOUND");
 
-        var categoryName = product.Category.Name;
-        if (request.CategoryId.HasValue)
-        {
-            if (request.CategoryId.Value == Guid.Empty)
-            {
-                throw new ValidationDomainException("La categoría seleccionada no es válida.");
-            }
-
-            var category = await db.Categories
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == request.CategoryId.Value && c.IsActive, ct)
-                ?? throw new NotFoundException(
-                    $"No se encontró la categoría activa '{request.CategoryId.Value}'.",
-                    "CATEGORY_NOT_FOUND");
-
-            product.CategoryId = category.Id;
-            categoryName = category.Name;
-        }
-
-        if (request.CostPrice.HasValue)
-        {
-            if (request.CostPrice.Value <= 0)
-            {
-                throw new ValidationDomainException("El costo de compra debe ser mayor a 0.");
-            }
-            product.CostPrice = decimal.Round(request.CostPrice.Value, 2);
-        }
-
-        if (request.SalePrice.HasValue)
-        {
-            if (request.SalePrice.Value <= 0)
-            {
-                throw new ValidationDomainException("El precio de venta debe ser mayor a 0.");
-            }
-            product.SalePrice = decimal.Round(request.SalePrice.Value, 2);
-        }
+        product.CategoryId = category.Id;
+        product.Name = request.Name.Trim();
+        product.CostPrice = decimal.Round(request.CostPrice, 2);
+        product.SalePrice = decimal.Round(request.SalePrice, 2);
 
         if (request.Description is not null)
         {
@@ -363,7 +358,6 @@ public static class ProductEndpoints
             product.IsActive = request.IsActive.Value;
         }
 
-        product.Name = request.Name.Trim();
         product.UpdatedAt = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync(ct);
@@ -374,7 +368,7 @@ public static class ProductEndpoints
             product.Name,
             product.Description,
             product.CategoryId,
-            categoryName,
+            category.Name,
             product.CostPrice,
             product.SalePrice,
             product.IsActive,
