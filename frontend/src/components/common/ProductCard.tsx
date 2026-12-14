@@ -14,19 +14,7 @@ export const PRODUCT_CARD_TOKENS = {
   stockLabel: 'block text-[10px] font-bold uppercase tracking-wider text-slate-400',
   stockCount: 'text-xl font-extrabold',
   stockUnit: 'text-xs font-medium text-slate-500',
-  categoryChipBase:
-    'min-h-[44px] shrink-0 rounded-full px-5 py-2.5 text-sm transition touch-manipulation',
-  categoryChipInactive:
-    'border border-slate-200 bg-white font-medium text-slate-600 hover:bg-slate-50',
 } as const;
-
-export function getCategoryChipClassName(active: boolean, isT1: boolean): string {
-  if (!active) {
-    return `${PRODUCT_CARD_TOKENS.categoryChipBase} ${PRODUCT_CARD_TOKENS.categoryChipInactive}`;
-  }
-  const activeTone = isT1 ? 'bg-indigo-600 text-white shadow-sm' : 'bg-emerald-600 text-white shadow-sm';
-  return `${PRODUCT_CARD_TOKENS.categoryChipBase} font-semibold ${activeTone}`;
-}
 
 export type StockTone = 'out' | 'low' | 'ok';
 

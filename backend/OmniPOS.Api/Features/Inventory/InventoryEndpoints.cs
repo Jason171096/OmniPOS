@@ -14,6 +14,7 @@ public static class InventoryEndpoints
         inventory.MapGet("/", async (
             [FromQuery] Guid storeId,
             [FromQuery] string? search,
+            [FromQuery] Guid? categoryId,
             OmniPosDbContext db,
             [FromQuery] bool lowStockOnly = false,
             CancellationToken ct = default) =>
@@ -33,13 +34,18 @@ public static class InventoryEndpoints
                 .AsNoTracking()
                 .Where(i => i.StoreId == storeId && i.Product.IsActive);
 
+            if (categoryId.HasValue)
+            {
+                query = query.Where(i => i.Product.CategoryId == categoryId.Value);
+            }
+
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim().ToLower();
                 query = query.Where(i =>
                     i.Product.Name.ToLower().Contains(term) ||
                     i.Product.Sku.ToLower().Contains(term) ||
-                    i.Product.Category.ToLower().Contains(term));
+                    i.Product.Category.Name.ToLower().Contains(term));
             }
 
             if (lowStockOnly)
@@ -57,7 +63,8 @@ public static class InventoryEndpoints
                     i.ProductId,
                     i.Product.Sku,
                     i.Product.Name,
-                    i.Product.Category,
+                    i.Product.CategoryId,
+                    i.Product.Category.Name,
                     i.Product.CostPrice,
                     i.Product.SalePrice,
                     i.QuantityOnHand,
@@ -94,8 +101,11 @@ public static class InventoryEndpoints
             var store = await db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.Id == request.StoreId, ct)
                 ?? throw new NotFoundException($"No se encontró la sucursal '{request.StoreId}'.", "STORE_NOT_FOUND");
 
-            var product = await db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == request.ProductId, ct)
-                ?? throw new NotFoundException($"No se encontró el producto '{request.ProductId}'.", "PRODUCT_NOT_FOUND");
+            var product = await db.Products
+                .AsNoTracking()
+                .Include(p => p.Category)
+                .FirstOrDefaultAsync(p => p.Id == request.ProductId && p.IsActive, ct)
+                ?? throw new NotFoundException($"No se encontró el producto activo '{request.ProductId}'.", "PRODUCT_NOT_FOUND");
 
             var stock = await db.StoreInventories
                 .FirstOrDefaultAsync(i => i.StoreId == request.StoreId && i.ProductId == request.ProductId, ct);
@@ -164,7 +174,8 @@ public static class InventoryEndpoints
                 stock.ProductId,
                 product.Sku,
                 product.Name,
-                product.Category,
+                product.CategoryId,
+                product.Category.Name,
                 product.CostPrice,
                 product.SalePrice,
                 stock.QuantityOnHand,
@@ -199,8 +210,11 @@ public static class InventoryEndpoints
             var store = await db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.Id == request.StoreId, ct)
                 ?? throw new NotFoundException($"No se encontró la sucursal '{request.StoreId}'.", "STORE_NOT_FOUND");
 
-            var product = await db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == request.ProductId, ct)
-                ?? throw new NotFoundException($"No se encontró el producto '{request.ProductId}'.", "PRODUCT_NOT_FOUND");
+            var product = await db.Products
+                .AsNoTracking()
+                .Include(p => p.Category)
+                .FirstOrDefaultAsync(p => p.Id == request.ProductId && p.IsActive, ct)
+                ?? throw new NotFoundException($"No se encontró el producto activo '{request.ProductId}'.", "PRODUCT_NOT_FOUND");
 
             var stock = await db.StoreInventories
                 .FirstOrDefaultAsync(i => i.StoreId == request.StoreId && i.ProductId == request.ProductId, ct);
@@ -269,7 +283,8 @@ public static class InventoryEndpoints
                 stock.ProductId,
                 product.Sku,
                 product.Name,
-                product.Category,
+                product.CategoryId,
+                product.Category.Name,
                 product.CostPrice,
                 product.SalePrice,
                 stock.QuantityOnHand,

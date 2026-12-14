@@ -7,10 +7,17 @@ import type {
 } from './types';
 
 export const inventoryApi = {
-  listByStore: (params: { storeId: string; search?: string; lowStockOnly?: boolean }) => {
+  listByStore: (params: {
+    storeId: string;
+    search?: string;
+    categoryId?: string;
+    lowStockOnly?: boolean;
+  }) => {
     const qs = new URLSearchParams({ storeId: params.storeId });
     const search = params.search?.trim();
     if (search) qs.set('search', search);
+    const categoryId = params.categoryId?.trim();
+    if (categoryId) qs.set('categoryId', categoryId);
     if (typeof params.lowStockOnly === 'boolean') {
       qs.set('lowStockOnly', String(params.lowStockOnly));
     }

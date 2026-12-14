@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OmniPOS.Api.Features.CashRegister;
+using OmniPOS.Api.Features.Categories;
 using OmniPOS.Api.Features.Inventory;
 using OmniPOS.Api.Features.Products;
 using OmniPOS.Api.Features.Sales;
@@ -10,6 +11,7 @@ namespace OmniPOS.Api.Infrastructure.Persistence;
 public sealed class OmniPosDbContext(DbContextOptions<OmniPosDbContext> options) : DbContext(options)
 {
     public DbSet<Store> Stores => Set<Store>();
+    public DbSet<Category> Categories => Set<Category>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<StoreInventory> StoreInventories => Set<StoreInventory>();
     public DbSet<InventoryLedger> InventoryLedger => Set<InventoryLedger>();
@@ -22,6 +24,18 @@ public sealed class OmniPosDbContext(DbContextOptions<OmniPosDbContext> options)
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.HasSequence<long>(ProductEndpoints.SkuSequenceName)
+            .StartsAt(1011)
+            .IncrementsBy(1);
+
+        modelBuilder.Entity<Category>(entity =>
+        {
+            entity.ToTable("Categories");
+            entity.HasKey(c => c.Id);
+            entity.Property(c => c.Name).HasMaxLength(80).IsRequired();
+            entity.HasIndex(c => c.Name).IsUnique();
+        });
 
         modelBuilder.Entity<Store>(entity =>
         {
@@ -44,12 +58,17 @@ public sealed class OmniPosDbContext(DbContextOptions<OmniPosDbContext> options)
             entity.Property(p => p.Sku).HasMaxLength(50).IsRequired();
             entity.Property(p => p.Name).HasMaxLength(160).IsRequired();
             entity.Property(p => p.Description).HasMaxLength(500);
-            entity.Property(p => p.Category).HasMaxLength(80).IsRequired();
+            entity.Property(p => p.CategoryId).IsRequired();
             entity.Property(p => p.CostPrice).HasPrecision(18, 2).IsRequired();
             entity.Property(p => p.SalePrice).HasPrecision(18, 2).IsRequired();
 
             entity.HasIndex(p => p.Sku).IsUnique();
-            entity.HasIndex(p => p.Category);
+            entity.HasIndex(p => p.CategoryId);
+
+            entity.HasOne(p => p.Category)
+                .WithMany()
+                .HasForeignKey(p => p.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<StoreInventory>(entity =>

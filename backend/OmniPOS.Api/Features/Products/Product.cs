@@ -1,3 +1,5 @@
+using OmniPOS.Api.Features.Categories;
+
 namespace OmniPOS.Api.Features.Products;
 
 public sealed class Product
@@ -6,7 +8,8 @@ public sealed class Product
     public string Sku { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
-    public string Category { get; set; } = string.Empty;
+    public Guid CategoryId { get; set; }
+    public Category Category { get; set; } = null!;
     public decimal CostPrice { get; set; }
     public decimal SalePrice { get; set; }
     public bool IsActive { get; set; } = true;

@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using OmniPOS.Api.Common;
 using OmniPOS.Api.Features.CashRegister;
+using OmniPOS.Api.Features.Categories;
 using OmniPOS.Api.Features.Inventory;
+using OmniPOS.Api.Features.Products;
 using OmniPOS.Api.Features.Sales;
 using OmniPOS.Api.Infrastructure.Persistence;
 using Xunit;
@@ -92,5 +94,43 @@ public sealed class SalePaymentsAndModelTests
         Assert.NotNull(cashVersion);
         Assert.True(cashVersion!.IsConcurrencyToken);
         Assert.Equal("xmin", cashVersion.GetColumnName());
+    }
+
+    [Fact]
+    public void DbContext_ConfiguresCategoryForeignKeyAndProductSkuSequence()
+    {
+        var options = new DbContextOptionsBuilder<OmniPosDbContext>()
+            .UseNpgsql("Host=localhost;Database=omnipos_design;Username=postgres;Password=postgres")
+            .Options;
+
+        using var db = new OmniPosDbContext(options);
+
+        var categoryEntity = db.Model.FindEntityType(typeof(Category));
+        Assert.NotNull(categoryEntity);
+        var nameIndex = categoryEntity!.GetIndexes().SingleOrDefault(i =>
+            i.Properties.Count == 1 && i.Properties[0].Name == nameof(Category.Name));
+        Assert.NotNull(nameIndex);
+        Assert.True(nameIndex!.IsUnique);
+
+        var productEntity = db.Model.FindEntityType(typeof(Product));
+        Assert.NotNull(productEntity);
+        var categoryFk = productEntity!.GetForeignKeys().SingleOrDefault(fk =>
+            fk.PrincipalEntityType.ClrType == typeof(Category));
+        Assert.NotNull(categoryFk);
+        Assert.True(categoryFk!.IsRequired);
+        Assert.Equal(DeleteBehavior.Restrict, categoryFk.DeleteBehavior);
+
+        var skuSeq = db.Model.FindSequence(ProductEndpoints.SkuSequenceName);
+        Assert.NotNull(skuSeq);
+        Assert.Equal(1011L, skuSeq!.StartValue);
+    }
+
+    [Theory]
+    [InlineData(1, "SKU-0001")]
+    [InlineData(42, "SKU-0042")]
+    [InlineData(1011, "SKU-1011")]
+    public void ProductEndpoints_FormatSku_PadsFourDigits(long sequenceNumber, string expectedSku)
+    {
+        Assert.Equal(expectedSku, ProductEndpoints.FormatSku(sequenceNumber));
     }
 }

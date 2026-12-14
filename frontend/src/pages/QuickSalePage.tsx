@@ -9,10 +9,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { categoriesApi } from '../api/categories';
 import { formatCurrency, formatDateTime, translatePaymentMethod } from '../api/client';
 import { productsApi } from '../api/products';
 import type { ProductDto, SaleDto } from '../api/types';
-import { getCategoryChipClassName } from '../components/common/ProductCard';
+import { CategoryFilterSelect } from '../components/common/CategoryFilterSelect';
 import { useToast } from '../components/common/Toast';
 import { CheckoutModal } from '../components/pos/CheckoutModal';
 import { SaleProductCard } from '../components/pos/SaleProductCard';
@@ -44,15 +45,15 @@ export function QuickSalePage() {
     enabled: !isLoadingStores && Boolean(activeStoreId),
   });
 
-  const categories = useMemo(() => {
-    const unique = Array.from(new Set(products.map((p) => p.category))).sort();
-    return ['ALL', ...unique];
-  }, [products]);
+  const { data: categories = [], isLoading: isLoadingCategories } = useQuery({
+    queryKey: ['categories'],
+    queryFn: categoriesApi.list,
+  });
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
-      if (selectedCategory !== 'ALL' && p.category !== selectedCategory) return false;
+      if (selectedCategory !== 'ALL' && p.categoryId !== selectedCategory) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -191,21 +192,19 @@ export function QuickSalePage() {
       <div className="grid grid-cols-1 gap-5 md:grid-cols-12 md:items-start">
         {/* Catálogo de productos */}
         <section className="space-y-3 md:col-span-7 lg:col-span-8">
-          {/* Chips horizontales de categorías */}
-          <div className="no-scrollbar -mx-3.5 flex gap-2 overflow-x-auto px-3.5 pb-1 sm:mx-0 sm:px-0">
-            {categories.map((cat) => {
-              const active = selectedCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat)}
-                  className={getCategoryChipClassName(active, isT1)}
-                >
-                  {cat === 'ALL' ? 'Todas las categorías' : cat}
-                </button>
-              );
-            })}
+          {/* Combobox de filtro por categoría */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <CategoryFilterSelect
+              categories={categories}
+              value={selectedCategory}
+              onChange={setSelectedCategory}
+              isT1={isT1}
+              isLoading={isLoadingCategories}
+              className="w-full sm:w-72"
+            />
+            <span className="text-xs font-semibold text-slate-500">
+              {filteredProducts.length} producto(s) disponible(s)
+            </span>
           </div>
 
           {isLoading ? (

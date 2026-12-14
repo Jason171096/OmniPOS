@@ -8,6 +8,27 @@ namespace OmniPOS.Api.Features.Products;
 
 public static class ProductEndpoints
 {
+    public const string SkuSequenceName = "ProductSkuSeq";
+
+    public static string FormatSku(long sequenceNumber) => $"SKU-{sequenceNumber:D4}";
+
+    private static async Task<string> GenerateNextSkuAsync(OmniPosDbContext db, CancellationToken ct)
+    {
+        while (true)
+        {
+            var nextNumber = await db.Database
+                .SqlQueryRaw<long>($"SELECT nextval('\"{SkuSequenceName}\"') AS \"Value\"")
+                .SingleAsync(ct);
+
+            var candidate = FormatSku(nextNumber);
+            var exists = await db.Products.AsNoTracking().AnyAsync(p => p.Sku == candidate, ct);
+            if (!exists)
+            {
+                return candidate;
+            }
+        }
+    }
+
     public static IEndpointRouteBuilder MapProductEndpoints(this IEndpointRouteBuilder group)
     {
         var products = group.MapGroup("/products").WithTags("Products");
@@ -16,6 +37,7 @@ public static class ProductEndpoints
             [FromQuery] Guid? storeId,
             [FromQuery] string? search,
             [FromQuery] string? category,
+            [FromQuery] Guid? categoryId,
             OmniPosDbContext db,
             [FromQuery] bool includeInactive = false,
             CancellationToken ct = default) =>
@@ -36,10 +58,14 @@ public static class ProductEndpoints
                 query = query.Where(p => p.IsActive);
             }
 
-            if (!string.IsNullOrWhiteSpace(category))
+            if (categoryId.HasValue)
+            {
+                query = query.Where(p => p.CategoryId == categoryId.Value);
+            }
+            else if (!string.IsNullOrWhiteSpace(category))
             {
                 var cat = category.Trim().ToLower();
-                query = query.Where(p => p.Category.ToLower() == cat);
+                query = query.Where(p => p.Category.Name.ToLower() == cat);
             }
 
             if (!string.IsNullOrWhiteSpace(search))
@@ -48,7 +74,7 @@ public static class ProductEndpoints
                 query = query.Where(p =>
                     p.Name.ToLower().Contains(term) ||
                     p.Sku.ToLower().Contains(term) ||
-                    p.Category.ToLower().Contains(term));
+                    p.Category.Name.ToLower().Contains(term));
             }
 
             if (storeId.HasValue)
@@ -65,7 +91,8 @@ public static class ProductEndpoints
                         p.Sku,
                         p.Name,
                         p.Description,
-                        p.Category,
+                        p.CategoryId,
+                        p.Category.Name,
                         p.CostPrice,
                         p.SalePrice,
                         p.IsActive,
@@ -85,7 +112,8 @@ public static class ProductEndpoints
                     p.Sku,
                     p.Name,
                     p.Description,
-                    p.Category,
+                    p.CategoryId,
+                    p.Category.Name,
                     p.CostPrice,
                     p.SalePrice,
                     p.IsActive,
@@ -98,7 +126,7 @@ public static class ProductEndpoints
             return Results.Ok(catalog);
         })
         .WithName("GetProducts")
-        .WithSummary("Lista productos del catálogo con filtro opcional por sucursal, categoría y búsqueda por nombre/SKU")
+        .WithSummary("Lista productos activos del catálogo con filtro opcional por sucursal, categoría y búsqueda por nombre/SKU")
         .Produces<List<ProductDto>>(StatusCodes.Status200OK)
         .Produces<ProblemDetails>(StatusCodes.Status404NotFound);
 
@@ -107,10 +135,14 @@ public static class ProductEndpoints
             OmniPosDbContext db,
             CancellationToken ct) =>
         {
-            var normalizedSku = request.Sku?.Trim().ToUpperInvariant() ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(normalizedSku) || string.IsNullOrWhiteSpace(request.Name))
+            if (string.IsNullOrWhiteSpace(request.Name))
             {
-                throw new ValidationDomainException("El SKU y el nombre del producto son obligatorios.");
+                throw new ValidationDomainException("El nombre del producto es obligatorio.");
+            }
+
+            if (request.CategoryId == Guid.Empty)
+            {
+                throw new ValidationDomainException("Debes seleccionar una categoría válida del catálogo.");
             }
 
             if (request.CostPrice <= 0 || request.SalePrice <= 0)
@@ -123,25 +155,25 @@ public static class ProductEndpoints
                 throw new ValidationDomainException("El punto de reorden no puede ser negativo.");
             }
 
-            var skuExists = await db.Products.AnyAsync(p => p.Sku.ToUpper() == normalizedSku, ct);
-            if (skuExists)
-            {
-                throw new ConflictDomainException(
-                    $"Ya existe un producto registrado con el SKU '{normalizedSku}'.",
-                    "SKU_ALREADY_EXISTS",
-                    new Dictionary<string, object?> { ["sku"] = normalizedSku });
-            }
+            var category = await db.Categories
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == request.CategoryId && c.IsActive, ct)
+                ?? throw new NotFoundException(
+                    $"No se encontró la categoría activa '{request.CategoryId}'.",
+                    "CATEGORY_NOT_FOUND");
 
             await using var tx = await db.Database.BeginTransactionAsync(ct);
 
+            var generatedSku = await GenerateNextSkuAsync(db, ct);
             var now = DateTimeOffset.UtcNow;
+
             var product = new Product
             {
                 Id = Guid.NewGuid(),
-                Sku = normalizedSku,
+                Sku = generatedSku,
                 Name = request.Name.Trim(),
                 Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
-                Category = string.IsNullOrWhiteSpace(request.Category) ? "General" : request.Category.Trim(),
+                CategoryId = category.Id,
                 CostPrice = decimal.Round(request.CostPrice, 2),
                 SalePrice = decimal.Round(request.SalePrice, 2),
                 IsActive = true,
@@ -204,7 +236,8 @@ public static class ProductEndpoints
                 product.Sku,
                 product.Name,
                 product.Description,
-                product.Category,
+                category.Id,
+                category.Name,
                 product.CostPrice,
                 product.SalePrice,
                 product.IsActive,
@@ -216,62 +249,138 @@ public static class ProductEndpoints
             return Results.Created($"/api/products/{product.Id}", dto);
         })
         .WithName("CreateProduct")
-        .WithSummary("Crea un producto en el catálogo e inicializa su inventario por sucursal")
+        .WithSummary("Crea un producto con SKU autoincremental en servidor e inicializa su inventario por sucursal")
         .Produces<ProductDto>(StatusCodes.Status201Created)
         .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
-        .Produces<ProblemDetails>(StatusCodes.Status409Conflict);
+        .Produces<ProblemDetails>(StatusCodes.Status404NotFound);
 
-        products.MapPut("/{id:guid}", async (
+        products.MapPut("/{id:guid}", UpdateProductAsync)
+            .WithName("UpdateProduct")
+            .WithSummary("Actualiza nombre, categoría y/o datos comerciales de un producto")
+            .Produces<ProductDto>(StatusCodes.Status200OK)
+            .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces<ProblemDetails>(StatusCodes.Status404NotFound);
+
+        products.MapPatch("/{id:guid}", UpdateProductAsync)
+            .WithName("PatchProduct")
+            .WithSummary("Actualiza parcialmente nombre, categoría y/o datos comerciales de un producto")
+            .Produces<ProductDto>(StatusCodes.Status200OK)
+            .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces<ProblemDetails>(StatusCodes.Status404NotFound);
+
+        products.MapDelete("/{id:guid}", async (
             Guid id,
-            UpdateProductRequest request,
             OmniPosDbContext db,
             CancellationToken ct) =>
         {
-            var product = await db.Products.FirstOrDefaultAsync(p => p.Id == id, ct);
-            if (product is null)
+            var product = await db.Products.FirstOrDefaultAsync(p => p.Id == id, ct)
+                ?? throw new NotFoundException($"No se encontró el producto '{id}'.", "PRODUCT_NOT_FOUND");
+
+            if (product.IsActive)
             {
-                throw new NotFoundException($"No se encontró el producto '{id}'.", "PRODUCT_NOT_FOUND");
+                product.IsActive = false;
+                product.UpdatedAt = DateTimeOffset.UtcNow;
+                await db.SaveChangesAsync(ct);
             }
 
-            if (string.IsNullOrWhiteSpace(request.Name))
-            {
-                throw new ValidationDomainException("El nombre del producto es obligatorio.");
-            }
-
-            if (request.CostPrice <= 0 || request.SalePrice <= 0)
-            {
-                throw new ValidationDomainException("El costo y el precio de venta deben ser mayores a 0.");
-            }
-
-            product.Name = request.Name.Trim();
-            product.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-            product.Category = string.IsNullOrWhiteSpace(request.Category) ? product.Category : request.Category.Trim();
-            product.CostPrice = decimal.Round(request.CostPrice, 2);
-            product.SalePrice = decimal.Round(request.SalePrice, 2);
-            product.IsActive = request.IsActive;
-            product.UpdatedAt = DateTimeOffset.UtcNow;
-
-            await db.SaveChangesAsync(ct);
-
-            return Results.Ok(new ProductDto(
-                product.Id,
-                product.Sku,
-                product.Name,
-                product.Description,
-                product.Category,
-                product.CostPrice,
-                product.SalePrice,
-                product.IsActive,
-                null,
-                null,
-                product.CreatedAt,
-                product.UpdatedAt));
+            return Results.NoContent();
         })
-        .WithName("UpdateProduct")
-        .WithSummary("Actualiza los datos comerciales de un producto")
-        .Produces<ProductDto>(StatusCodes.Status200OK)
+        .WithName("DeleteProduct")
+        .WithSummary("Desactiva lógicamente un producto (IsActive = false) preservando integridad con Sales e InventoryLedger")
+        .Produces(StatusCodes.Status204NoContent)
         .Produces<ProblemDetails>(StatusCodes.Status404NotFound);
 
         return group;
+    }
+
+    private static async Task<IResult> UpdateProductAsync(
+        Guid id,
+        UpdateProductRequest request,
+        OmniPosDbContext db,
+        CancellationToken ct)
+    {
+        var product = await db.Products
+            .Include(p => p.Category)
+            .FirstOrDefaultAsync(p => p.Id == id, ct)
+            ?? throw new NotFoundException($"No se encontró el producto '{id}'.", "PRODUCT_NOT_FOUND");
+
+        if (!product.IsActive && request.IsActive != true)
+        {
+            throw new NotFoundException($"El producto '{id}' fue eliminado o está inactivo.", "PRODUCT_NOT_FOUND");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Name))
+        {
+            throw new ValidationDomainException("El nombre del producto es obligatorio.");
+        }
+
+        var categoryName = product.Category.Name;
+        if (request.CategoryId.HasValue)
+        {
+            if (request.CategoryId.Value == Guid.Empty)
+            {
+                throw new ValidationDomainException("La categoría seleccionada no es válida.");
+            }
+
+            var category = await db.Categories
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == request.CategoryId.Value && c.IsActive, ct)
+                ?? throw new NotFoundException(
+                    $"No se encontró la categoría activa '{request.CategoryId.Value}'.",
+                    "CATEGORY_NOT_FOUND");
+
+            product.CategoryId = category.Id;
+            categoryName = category.Name;
+        }
+
+        if (request.CostPrice.HasValue)
+        {
+            if (request.CostPrice.Value <= 0)
+            {
+                throw new ValidationDomainException("El costo de compra debe ser mayor a 0.");
+            }
+            product.CostPrice = decimal.Round(request.CostPrice.Value, 2);
+        }
+
+        if (request.SalePrice.HasValue)
+        {
+            if (request.SalePrice.Value <= 0)
+            {
+                throw new ValidationDomainException("El precio de venta debe ser mayor a 0.");
+            }
+            product.SalePrice = decimal.Round(request.SalePrice.Value, 2);
+        }
+
+        if (request.Description is not null)
+        {
+            product.Description = string.IsNullOrWhiteSpace(request.Description)
+                ? null
+                : request.Description.Trim();
+        }
+
+        if (request.IsActive.HasValue)
+        {
+            product.IsActive = request.IsActive.Value;
+        }
+
+        product.Name = request.Name.Trim();
+        product.UpdatedAt = DateTimeOffset.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return Results.Ok(new ProductDto(
+            product.Id,
+            product.Sku,
+            product.Name,
+            product.Description,
+            product.CategoryId,
+            categoryName,
+            product.CostPrice,
+            product.SalePrice,
+            product.IsActive,
+            null,
+            null,
+            product.CreatedAt,
+            product.UpdatedAt));
     }
 }

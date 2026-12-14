@@ -22,6 +22,9 @@ namespace OmniPOS.Api.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.HasSequence("ProductSkuSeq")
+                .StartsAt(1011L);
+
             modelBuilder.Entity("OmniPOS.Api.Features.CashRegister.CashMovement", b =>
                 {
                     b.Property<Guid>("Id")
@@ -152,6 +155,31 @@ namespace OmniPOS.Api.Infrastructure.Persistence.Migrations
                     b.ToTable("CashRegisterSessions", (string)null);
                 });
 
+            modelBuilder.Entity("OmniPOS.Api.Features.Categories.Category", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("Categories", (string)null);
+                });
+
             modelBuilder.Entity("OmniPOS.Api.Features.Inventory.InventoryLedger", b =>
                 {
                     b.Property<Guid>("Id")
@@ -259,10 +287,8 @@ namespace OmniPOS.Api.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("Category")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("character varying(80)");
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("uuid");
 
                     b.Property<decimal>("CostPrice")
                         .HasPrecision(18, 2)
@@ -297,7 +323,7 @@ namespace OmniPOS.Api.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Category");
+                    b.HasIndex("CategoryId");
 
                     b.HasIndex("Sku")
                         .IsUnique();
@@ -594,6 +620,17 @@ namespace OmniPOS.Api.Infrastructure.Persistence.Migrations
                     b.Navigation("Product");
 
                     b.Navigation("Store");
+                });
+
+            modelBuilder.Entity("OmniPOS.Api.Features.Products.Product", b =>
+                {
+                    b.HasOne("OmniPOS.Api.Features.Categories.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Category");
                 });
 
             modelBuilder.Entity("OmniPOS.Api.Features.Sales.Sale", b =>

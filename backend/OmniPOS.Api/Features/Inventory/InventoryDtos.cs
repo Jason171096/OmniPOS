@@ -7,6 +7,7 @@ public sealed record StoreInventoryDto(
     Guid ProductId,
     string Sku,
     string ProductName,
+    Guid CategoryId,
     string Category,
     decimal CostPrice,
     decimal SalePrice,

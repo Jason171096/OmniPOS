@@ -1,18 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Boxes, Plus } from 'lucide-react';
+import { AlertTriangle, Boxes, FolderPlus, Plus, Sparkles } from 'lucide-react';
+import { categoriesApi } from '../api/categories';
 import { ApiError } from '../api/client';
 import { inventoryApi } from '../api/inventory';
 import { productsApi } from '../api/products';
 import type { StoreInventoryDto } from '../api/types';
+import { CategoryFilterSelect } from '../components/common/CategoryFilterSelect';
 import { Modal } from '../components/common/Modal';
-import { getCategoryChipClassName } from '../components/common/ProductCard';
 import { useToast } from '../components/common/Toast';
 import { StockCard } from '../components/inventory/StockCard';
 import { useStore } from '../context/StoreContext';
 
 export function InventoryPage() {
-  const { activeStore, activeStoreId, isLoadingStores, isT1, stores, searchQuery } = useStore();
+  const { activeStore, activeStoreId, isLoadingStores, isT1, stores, searchQuery, removeFromCart } =
+    useStore();
   const queryClient = useQueryClient();
   const { notify } = useToast();
 
@@ -29,15 +31,26 @@ export function InventoryPage() {
   const [adjustQty, setAdjustQty] = useState('0');
   const [adjustNotes, setAdjustNotes] = useState('');
 
+  // Modal Alta de Nueva Categoría
+  const [newCategoryOpen, setNewCategoryOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+
   // Modal Alta de Nuevo Producto (FAB)
   const [newProductOpen, setNewProductOpen] = useState(false);
-  const [newSku, setNewSku] = useState('');
-  const [newCategory, setNewCategory] = useState('');
+  const [newCategoryId, setNewCategoryId] = useState('');
   const [newName, setNewName] = useState('');
   const [newCost, setNewCost] = useState('');
   const [newPrice, setNewPrice] = useState('');
   const [newStockT1, setNewStockT1] = useState('10');
   const [newStockT2, setNewStockT2] = useState('10');
+
+  // Modal Editar Producto (Nombre y Categoría)
+  const [editTarget, setEditTarget] = useState<StoreInventoryDto | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCategoryId, setEditCategoryId] = useState('');
+
+  // Modal Confirmación Eliminar Producto (Soft Delete)
+  const [deleteTarget, setDeleteTarget] = useState<StoreInventoryDto | null>(null);
 
   const store1 = useMemo(
     () => stores.find((s) => s.code.toUpperCase() === 'T1') ?? stores[0] ?? null,
@@ -54,15 +67,15 @@ export function InventoryPage() {
     enabled: !isLoadingStores && Boolean(activeStoreId),
   });
 
-  const categories = useMemo(() => {
-    const unique = Array.from(new Set(inventory.map((i) => i.category))).sort();
-    return ['ALL', ...unique];
-  }, [inventory]);
+  const { data: categories = [], isLoading: isLoadingCategories } = useQuery({
+    queryKey: ['categories'],
+    queryFn: categoriesApi.list,
+  });
 
   const filteredInventory = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return inventory.filter((item) => {
-      if (selectedCategory !== 'ALL' && item.category !== selectedCategory) return false;
+      if (selectedCategory !== 'ALL' && item.categoryId !== selectedCategory) return false;
       if (lowStockOnly && !item.isLowStock) return false;
       if (!q) return true;
       return (
@@ -126,6 +139,33 @@ export function InventoryPage() {
     },
   });
 
+  const createCategoryMutation = useMutation({
+    mutationFn: categoriesApi.create,
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: ['categories'] });
+      if (newProductOpen) {
+        setNewCategoryId(created.id);
+      }
+      if (editTarget) {
+        setEditCategoryId(created.id);
+      }
+      notify({
+        variant: 'success',
+        title: `Categoría "${created.name}" registrada`,
+        message: 'Ya está disponible en el catálogo.',
+      });
+      setNewCategoryOpen(false);
+      setNewCategoryName('');
+    },
+    onError: (err: unknown) => {
+      notify({
+        variant: 'error',
+        title: 'No se pudo registrar la categoría',
+        message: err instanceof ApiError ? err.message : 'Error inesperado',
+      });
+    },
+  });
+
   const createProductMutation = useMutation({
     mutationFn: productsApi.create,
     onSuccess: async (created) => {
@@ -133,11 +173,10 @@ export function InventoryPage() {
       notify({
         variant: 'success',
         title: `Producto "${created.name}" creado`,
-        message: `SKU ${created.sku} disponible en el catálogo multisucursal.`,
+        message: `SKU ${created.sku} asignado automáticamente y disponible en catálogo.`,
       });
       setNewProductOpen(false);
-      setNewSku('');
-      setNewCategory('');
+      setNewCategoryId('');
       setNewName('');
       setNewCost('');
       setNewPrice('');
@@ -153,8 +192,62 @@ export function InventoryPage() {
     },
   });
 
+  const updateProductMutation = useMutation({
+    mutationFn: ({ id, name, categoryId }: { id: string; name: string; categoryId: string }) =>
+      productsApi.update(id, { name, categoryId }),
+    onSuccess: async (updated) => {
+      await Promise.all([
+        invalidateInventory(),
+        queryClient.invalidateQueries({ queryKey: ['sales'] }),
+      ]);
+      notify({
+        variant: 'success',
+        title: `Producto "${updated.name}" actualizado`,
+        message: `${updated.sku} · Categoría: ${updated.category}`,
+      });
+      setEditTarget(null);
+    },
+    onError: (err: unknown) => {
+      notify({
+        variant: 'error',
+        title: 'Error al actualizar producto',
+        message: err instanceof ApiError ? err.message : 'Error inesperado',
+      });
+    },
+  });
+
+  const deleteProductMutation = useMutation({
+    mutationFn: productsApi.remove,
+    onSuccess: async (_data, deletedProductId) => {
+      removeFromCart(deletedProductId);
+      await invalidateInventory();
+      notify({
+        variant: 'info',
+        title: 'Producto desactivado del catálogo',
+        message: 'El historial de ventas y kardex se mantiene intacto.',
+      });
+      setDeleteTarget(null);
+    },
+    onError: (err: unknown) => {
+      notify({
+        variant: 'error',
+        title: 'Error al eliminar producto',
+        message: err instanceof ApiError ? err.message : 'Error inesperado',
+      });
+    },
+  });
+
   const handleCreateProduct = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!newCategoryId) {
+      notify({
+        variant: 'warning',
+        title: 'Selecciona una categoría',
+        message: 'Debes elegir una categoría del catálogo antes de guardar.',
+      });
+      return;
+    }
+
     const initialStockByStore: Record<string, number> = {};
     if (store1) {
       initialStockByStore[store1.id] = Math.max(0, Number.parseInt(newStockT1, 10) || 0);
@@ -164,9 +257,8 @@ export function InventoryPage() {
     }
 
     createProductMutation.mutate({
-      sku: newSku.trim().toUpperCase(),
       name: newName.trim(),
-      category: newCategory.trim() || 'General',
+      categoryId: newCategoryId,
       costPrice: Number.parseFloat(newCost) || 0,
       salePrice: Number.parseFloat(newPrice) || 0,
       reorderPoint: 5,
@@ -213,21 +305,28 @@ export function InventoryPage() {
         </button>
       </div>
 
-      {/* Chips horizontales de categorías */}
-      <div className="no-scrollbar -mx-3.5 flex gap-2 overflow-x-auto px-3.5 pb-1 sm:mx-0 sm:px-0">
-        {categories.map((cat) => {
-          const active = selectedCategory === cat;
-          return (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setSelectedCategory(cat)}
-              className={getCategoryChipClassName(active, isT1)}
-            >
-              {cat === 'ALL' ? 'Todas las categorías' : cat}
-            </button>
-          );
-        })}
+      {/* Controles de filtro por categoría + acceso rápido "+ Categoría" */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <CategoryFilterSelect
+          categories={categories}
+          value={selectedCategory}
+          onChange={setSelectedCategory}
+          isT1={isT1}
+          isLoading={isLoadingCategories}
+          className="w-full sm:w-72"
+        />
+
+        <button
+          type="button"
+          onClick={() => {
+            setNewCategoryName('');
+            setNewCategoryOpen(true);
+          }}
+          className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 active:bg-slate-100 touch-manipulation"
+        >
+          <FolderPlus className={`h-4 w-4 ${isT1 ? 'text-indigo-600' : 'text-emerald-600'}`} />
+          <span>+ Categoría</span>
+        </button>
       </div>
 
       {/* Cuadrícula de tarjetas táctiles StockCard */}
@@ -267,6 +366,12 @@ export function InventoryPage() {
                 setAdjustQty(String(target.quantityOnHand));
                 setAdjustNotes('');
               }}
+              onEdit={(target) => {
+                setEditTarget(target);
+                setEditName(target.productName);
+                setEditCategoryId(target.categoryId);
+              }}
+              onDelete={(target) => setDeleteTarget(target)}
             />
           ))}
         </div>
@@ -527,35 +632,52 @@ export function InventoryPage() {
       {/* Modal Nuevo Producto (FAB) */}
       <Modal
         open={newProductOpen}
-        onClose={() => setNewProductOpen(false)}
+        onClose={() => {
+          if (!newCategoryOpen) setNewProductOpen(false);
+        }}
         title="Registrar Nuevo Producto"
         subtitle="Se agregará al catálogo multisucursal"
         maxWidthClass="max-w-md"
       >
         <form onSubmit={handleCreateProduct} className="space-y-3.5 p-5 text-sm">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">SKU / Código *</label>
-              <input
-                type="text"
-                required
-                value={newSku}
-                onChange={(e) => setNewSku(e.target.value)}
-                placeholder="SKU-1011"
-                className="min-h-12 w-full rounded-xl border border-slate-300 px-3 py-2 text-base uppercase sm:text-sm"
-              />
+          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-600">
+            <Sparkles className={`h-4 w-4 shrink-0 ${isT1 ? 'text-indigo-600' : 'text-emerald-600'}`} />
+            <span>SKU generado automáticamente al guardar (formato SKU-XXXX)</span>
+          </div>
+
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="block text-xs font-bold text-slate-600">Categoría *</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewCategoryName('');
+                  setNewCategoryOpen(true);
+                }}
+                className={`text-xs font-bold hover:underline ${
+                  isT1 ? 'text-indigo-600' : 'text-emerald-600'
+                }`}
+              >
+                + Nueva categoría
+              </button>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">Categoría *</label>
-              <input
-                type="text"
-                required
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                placeholder="Accesorios"
-                className="min-h-12 w-full rounded-xl border border-slate-300 px-3 py-2 text-base sm:text-sm"
-              />
-            </div>
+            <select
+              required
+              value={newCategoryId}
+              onChange={(e) => setNewCategoryId(e.target.value)}
+              className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
+            >
+              <option value="" disabled>
+                {categories.length === 0
+                  ? 'Crea una categoría primero...'
+                  : 'Selecciona una categoría...'}
+              </option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -648,12 +770,200 @@ export function InventoryPage() {
             </button>
             <button
               type="submit"
-              disabled={createProductMutation.isPending}
+              disabled={createProductMutation.isPending || categories.length === 0}
               className={`min-h-12 flex-1 rounded-xl font-bold text-white shadow-sm disabled:opacity-50 ${
                 isT1 ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
               }`}
             >
               {createProductMutation.isPending ? 'Guardando...' : 'Guardar Producto'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Editar Producto */}
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => {
+          if (!newCategoryOpen) setEditTarget(null);
+        }}
+        title={`Editar ${editTarget?.sku ?? ''}`}
+        subtitle={activeStore.name}
+        maxWidthClass="max-w-md"
+      >
+        {editTarget && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!editCategoryId) return;
+              updateProductMutation.mutate({
+                id: editTarget.productId,
+                name: editName.trim(),
+                categoryId: editCategoryId,
+              });
+            }}
+            className="space-y-4 p-5 text-sm"
+          >
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Nombre del Producto *
+              </label>
+              <input
+                type="text"
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="min-h-12 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-bold text-slate-600">Categoría *</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewCategoryName('');
+                    setNewCategoryOpen(true);
+                  }}
+                  className={`text-xs font-bold hover:underline ${
+                    isT1 ? 'text-indigo-600' : 'text-emerald-600'
+                  }`}
+                >
+                  + Nueva categoría
+                </button>
+              </div>
+              <select
+                required
+                value={editCategoryId}
+                onChange={(e) => setEditCategoryId(e.target.value)}
+                className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
+              >
+                <option value="" disabled>
+                  Selecciona una categoría...
+                </option>
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="min-h-12 flex-1 rounded-xl border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={updateProductMutation.isPending || !editCategoryId}
+                className={`min-h-12 flex-1 rounded-xl font-bold text-white shadow-sm disabled:opacity-50 ${
+                  isT1 ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {updateProductMutation.isPending ? 'Guardando...' : 'Guardar Cambios'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Modal Confirmar Eliminación (Soft Delete) */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={`Eliminar ${deleteTarget?.sku ?? ''}`}
+        subtitle="Desactivación segura del catálogo"
+        maxWidthClass="max-w-md"
+      >
+        {deleteTarget && (
+          <div className="space-y-4 p-5">
+            <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-rose-950">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+              <div className="text-xs leading-relaxed">
+                <p className="font-bold">
+                  ¿Desactivar &quot;{deleteTarget.productName}&quot;?
+                </p>
+                <p className="mt-1 text-rose-800">
+                  El producto dejará de mostrarse en Inventario y Salidas/Ventas, pero su historial
+                  de ventas y movimientos en Kardex se conservará intacto.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="min-h-12 flex-1 rounded-xl border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deleteProductMutation.isPending}
+                onClick={() => deleteProductMutation.mutate(deleteTarget.productId)}
+                className="min-h-12 flex-1 rounded-xl bg-rose-600 font-bold text-white shadow-sm transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleteProductMutation.isPending ? 'Eliminando...' : 'Sí, eliminar'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal Rápido Nueva Categoría */}
+      <Modal
+        open={newCategoryOpen}
+        onClose={() => setNewCategoryOpen(false)}
+        title="Nueva Categoría"
+        subtitle="Catálogo maestro de productos"
+        maxWidthClass="max-w-sm"
+        zIndexClass="z-50"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            createCategoryMutation.mutate({ name: newCategoryName.trim() });
+          }}
+          className="space-y-4 p-5 text-sm"
+        >
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-600">
+              Nombre de la Categoría *
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={80}
+              autoFocus
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder="Ej. Bebidas frías"
+              className="min-h-12 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:text-sm"
+            />
+          </div>
+
+          <div className="flex gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setNewCategoryOpen(false)}
+              className="min-h-12 flex-1 rounded-xl border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={createCategoryMutation.isPending || !newCategoryName.trim()}
+              className={`min-h-12 flex-1 rounded-xl font-bold text-white shadow-sm disabled:opacity-50 ${
+                isT1 ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              {createCategoryMutation.isPending ? 'Guardando...' : 'Crear Categoría'}
             </button>
           </div>
         </form>

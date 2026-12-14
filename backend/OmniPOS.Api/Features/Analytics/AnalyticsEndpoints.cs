@@ -158,13 +158,13 @@ public static class AnalyticsEndpoints
             }
 
             var rawTopProducts = await itemsQuery
-                .GroupBy(i => new { i.ProductId, i.Sku, i.ProductName, i.Product.Category })
+                .GroupBy(i => new { i.ProductId, i.Sku, i.ProductName, CategoryName = i.Product.Category.Name })
                 .Select(g => new
                 {
                     g.Key.ProductId,
                     g.Key.Sku,
                     g.Key.ProductName,
-                    g.Key.Category,
+                    Category = g.Key.CategoryName,
                     UnitsSold = g.Sum(x => x.Quantity),
                     GrossRevenue = g.Sum(x => x.LineTotal),
                     TotalCost = g.Sum(x => x.UnitCost * x.Quantity),

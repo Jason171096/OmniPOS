@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OmniPOS.Api.Features.CashRegister;
+using OmniPOS.Api.Features.Categories;
 using OmniPOS.Api.Features.Inventory;
 using OmniPOS.Api.Features.Products;
 using OmniPOS.Api.Features.Sales;
@@ -49,6 +50,31 @@ public static class DbSeeder
 
         db.Stores.AddRange(store1, store2);
 
+        var categorySpecs = new (Guid Id, string Name)[]
+        {
+            (Guid.Parse("bbbb0001-0000-0000-0000-000000000001"), "Accesorios"),
+            (Guid.Parse("bbbb0002-0000-0000-0000-000000000002"), "Cafetería"),
+            (Guid.Parse("bbbb0003-0000-0000-0000-000000000003"), "Consumibles"),
+            (Guid.Parse("bbbb0004-0000-0000-0000-000000000004"), "Hardware POS"),
+            (Guid.Parse("bbbb0005-0000-0000-0000-000000000005"), "Lifestyle"),
+            (Guid.Parse("bbbb0006-0000-0000-0000-000000000006"), "Papelería"),
+            (Guid.Parse("bbbb0007-0000-0000-0000-000000000007"), "Periféricos"),
+        };
+
+        var categoriesByName = new Dictionary<string, Category>(StringComparer.OrdinalIgnoreCase);
+        foreach (var catSpec in categorySpecs)
+        {
+            var category = new Category
+            {
+                Id = catSpec.Id,
+                Name = catSpec.Name,
+                IsActive = true,
+                CreatedAt = baseTime
+            };
+            categoriesByName[catSpec.Name] = category;
+            db.Categories.Add(category);
+        }
+
         var productSpecs = new (Guid Id, string Sku, string Name, string Category, decimal Cost, decimal Price, int T1SeedQty, int T2SeedQty, int Reorder)[]
         {
             (Guid.Parse("aaaa0001-0000-0000-0000-000000000001"), "SKU-1001", "Café Espresso Grano 1kg", "Cafetería", 210m, 340m, 24, 15, 5),
@@ -68,13 +94,14 @@ public static class DbSeeder
 
         foreach (var spec in productSpecs)
         {
+            var category = categoriesByName[spec.Category];
             var product = new Product
             {
                 Id = spec.Id,
                 Sku = spec.Sku,
                 Name = spec.Name,
                 Description = $"Artículo de catálogo {spec.Category}",
-                Category = spec.Category,
+                CategoryId = category.Id,
                 CostPrice = spec.Cost,
                 SalePrice = spec.Price,
                 IsActive = true,

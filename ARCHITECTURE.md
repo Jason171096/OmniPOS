@@ -39,12 +39,13 @@ multi-store/
 │   │   │   └── Persistence/
 │   │   │       ├── OmniPosDbContext.cs     # DbContext, configuraciones Fluent API, índices y xmin
 │   │   │       ├── DesignTimeDbContextFactory.cs
-│   │   │       ├── DbSeeder.cs             # Seed idempotente (2 sucursales, 10 productos, stock, ventas demo)
-│   │   │       └── Migrations/             # Migraciones iniciales EF Core
+│   │   │       ├── DbSeeder.cs             # Seed idempotente (2 sucursales, 7 categorías, 10 productos, stock, ventas demo)
+│   │   │       └── Migrations/             # Migraciones EF Core (InitialCreate, AddCategoriesAndProductSkuSequence)
 │   │   └── Features/
 │   │       ├── Stores/                     # Sucursales (T1- Centro, T2- Norte)
-│   │       ├── Products/                   # Catálogo maestro de productos (CostPrice, SalePrice, SKU)
-│   │       ├── Inventory/                  # Stock aislado por StoreId, reabastecimiento e InventoryLedger
+│   │       ├── Categories/                 # Catálogo maestro de categorías únicas (GET/POST /api/categories)
+│   │       ├── Products/                   # Catálogo de productos con CategoryId obligatorio, SKU autoincremental (ProductSkuSeq) y soft delete
+│   │       ├── Inventory/                  # Stock aislado por StoreId, reabastecimiento e InventoryLedger (filtra productos IsActive)
 │   │       ├── Sales/                      # Checkout transaccional atómico, folios y cancelación con reintegro
 │   │       ├── CashRegister/               # Apertura, movimientos manuales y arqueo/cierre de caja
 │   │       └── Analytics/                  # KPIs brutos/netos, desglose de pagos, top productos y comparativa
@@ -63,24 +64,29 @@ multi-store/
         ├── api/                            # Cliente HTTP centralizado (client.ts con API_BASE_URL) y módulos por dominio
         ├── context/                        # StoreContext (sucursal activa, búsqueda global y carritos en memoria por tienda)
         ├── components/
-        │   ├── common/                     # Modales adaptativos y notificaciones Toast flotantes
+        │   ├── common/                     # Modales, Toast flotantes, CategoryFilterSelect y ProductCard/PRODUCT_CARD_TOKENS compartidos
         │   ├── inventory/
-        │   │   └── StockCard.tsx           # Tarjeta táctil de stock con botones >= 48px (Reabastecer + / Ajustar)
+        │   │   └── StockCard.tsx           # Tarjeta táctil de stock sobre ProductCard (Reabastecer + / Ajustar / Editar / Eliminar)
         │   ├── layout/
         │   │   ├── StoreHeader.tsx         # Header compacto sticky con selector T1/T2, búsqueda y pestañas tablet (>= 768px)
         │   │   ├── BottomNav.tsx           # Barra inferior fija para pulgares en móvil (< 768px)
         │   │   └── AppLayout.tsx           # Shell responsivo móvil/tablet
         │   └── pos/
+        │       ├── SaleProductCard.tsx     # Tarjeta táctil de venta sobre ProductCard con botón h-12 y selector de cantidad en carrito
         │       └── CheckoutModal.tsx       # Modal táctil de cobro (Cash/Card/Transfer/Mixed) y manejo HTTP 409
         └── pages/
-            ├── InventoryPage.tsx           # Vista por defecto: tarjetas StockCard, chips de categoría y FAB nuevo producto
-            ├── QuickSalePage.tsx           # Registro rápido de salida/venta con Bottom Sheet móvil, vista dividida tablet y navigator.share
+            ├── InventoryPage.tsx           # Vista por defecto: StockCard, combobox CategoryFilterSelect, alta rápida de categoría, edición/eliminación y FAB nuevo producto
+            ├── QuickSalePage.tsx           # Registro rápido de salida/venta con CategoryFilterSelect, SaleProductCard, Bottom Sheet móvil, vista dividida tablet y navigator.share
             └── KardexHistoryPage.tsx       # Tarjetas cronológicas de ventas (cancelación/reintegro) e InventoryLedger por sucursal
 ```
 
 ### Arquitectura PWA Mobile-First (Celular y Tablet)
 - **Instalabilidad y Service Worker:** Configurado con `vite-plugin-pwa` (`registerType: 'autoUpdate'`, `display: 'standalone'`, `orientation: 'any'`, `theme_color: '#4f46e5'`, `background_color: '#0f172a'`). Precarga el shell estático excluyendo `/api`, `/swagger` y `/health` de `navigateFallback`.
-- **Ergonomía Táctil:** En `< 768px` la navegación utiliza `BottomNav` fija inferior (área mínima `56px` / `>= 48px`) y un panel deslizable inferior (*Bottom Sheet*) en `QuickSalePage`. En tablets (`>= 768px`), `StoreHeader` muestra navegación superior y las vistas se adaptan a cuadrículas `md:grid-cols-2 lg:grid-cols-3` o vista dividida.
+- **Unificación Visual, Tipográfica y de Tarjetas (`ProductCard`):** `StockCard.tsx` (Inventario) y `SaleProductCard.tsx` (`QuickSalePage.tsx`) comparten el componente base `ProductCard` y los tokens `PRODUCT_CARD_TOKENS` (`frontend/src/components/common/ProductCard.tsx`) con fuente sans-serif `'Inter'` (`font-sans`):
+  - **Jerarquía de tarjeta (`p-5 rounded-2xl border border-slate-100 bg-white shadow-sm`):** fila superior con SKU (`text-xs font-semibold text-slate-400`), badge de categoría (`bg-slate-100 text-slate-600 px-2.5 py-0.5 text-xs font-medium rounded-full`) y badge de estado/disponibilidad (`px-2.5 py-1 text-xs font-semibold rounded-full`, con `Stock bajo: X` / `Disp: X` en ventas); título (`text-lg font-bold tracking-tight text-slate-900`); fila de precios y existencias con `Costo:` (`text-xs font-medium text-slate-400`), precio de venta (`text-2xl font-extrabold text-slate-900`), etiqueta `EXISTENCIA` (`text-[10px] font-bold uppercase tracking-wider text-slate-400`) y stock (`text-xl font-extrabold` + `uds` en `text-xs font-medium text-slate-500`).
+  - **Filtro y Catálogo de Categorías (`CategoryFilterSelect`):** Tanto `InventoryPage.tsx` como `QuickSalePage.tsx` utilizan el combobox `<select>` `CategoryFilterSelect` (`h-12`, opción por defecto `"Todas las categorías"` seguida de las categorías activas de `GET /api/categories`). En `InventoryPage.tsx`, el botón compacto **"+ Categoría"** (y el acceso `"+ Nueva categoría"` dentro de los modales de producto) permite registrar categorías al instante.
+  - **Alta automática de SKU, Edición y Borrado Lógico:** El modal de alta de producto omite la captura manual de SKU (indicando generación automática en servidor `SKU-XXXX`) y exige seleccionar una categoría existente; cada `StockCard` expone botones discretos táctiles (`h-12`) para **Editar** (nombre y categoría) y **Eliminar** (confirmación previa a soft delete `IsActive = false`).
+- **Ergonomía Táctil (`>= 48px`):** Todos los controles de acción en tarjetas (`Reabastecer (+)`, `Ajustar stock`, `Editar`, `Eliminar`, `Agregar al carrito` a ancho completo y selector `- / en carrito / +`) mantienen altura `h-12` (`48px`), junto con `BottomNav` fija inferior en `< 768px` (área mínima `56px`) y *Bottom Sheet* deslizable en `QuickSalePage`. En tablets/escritorio (`>= 768px`), `StoreHeader` muestra navegación superior y el catálogo se adapta a cuadrículas responsivas (`grid-cols-1 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3` en la vista dividida de `QuickSalePage` y `md:grid-cols-2 lg:grid-cols-3` en `InventoryPage`).
 - **Sin Hardware ni Impresión Física:** Se eliminaron el ticket térmico imprimible (`#printable-ticket-area` / `@media print`) y los flujos de lectores de código de barras. Tras registrar una salida (`POST /api/sales`), se confirma con un Toast breve y se habilita compartir el resumen mediante Web Share API (`navigator.share`).
 
 ---
@@ -96,6 +102,7 @@ erDiagram
     STORES ||--o{ SALES : "emite folios T1-/T2-"
     STORES ||--o{ CASH_REGISTER_SESSIONS : "opera turnos de caja"
 
+    CATEGORIES ||--o{ PRODUCTS : "clasifica"
     PRODUCTS ||--o{ STORE_INVENTORIES : "almacenado por sucursal"
     PRODUCTS ||--o{ INVENTORY_LEDGER : "trazabilidad por SKU"
     PRODUCTS ||--o{ SALE_ITEMS : "vendido en"
@@ -115,14 +122,21 @@ erDiagram
         boolean IsActive
     }
 
+    CATEGORIES {
+        uuid Id PK
+        string Name UK "Único (case-insensitive)"
+        boolean IsActive
+        datetimeoffset CreatedAt
+    }
+
     PRODUCTS {
         uuid Id PK
-        string Sku UK
+        string Sku UK "Autogenerado via ProductSkuSeq (SKU-XXXX)"
         string Name
-        string Category
+        uuid CategoryId FK
         decimal CostPrice
         decimal SalePrice
-        boolean IsActive
+        boolean IsActive "Soft delete = false"
     }
 
     STORE_INVENTORIES {
@@ -210,6 +224,9 @@ erDiagram
 ```
 
 ### Reglas clave de integridad en base de datos
+- **`Categories` y `Products.CategoryId`:** Catálogo normalizado con unicidad de nombre (`IX_Categories_Name` / `IX_Categories_Name_Lower`) y clave foránea obligatoria `CategoryId` con `DeleteBehavior.Restrict`. La migración `AddCategoriesAndProductSkuSequence` migra las categorías existentes en `Products` hacia `Categories` sin pérdida de datos.
+- **SKU Autoincremental (`ProductSkuSeq`):** Secuencia de PostgreSQL iniciada en `1011` (sincronizada después de `SKU-1001`..`SKU-1010` del `DbSeeder`) que genera automáticamente códigos atómicos `SKU-XXXX` en `POST /api/products`.
+- **Borrado lógico (`Products.IsActive`):** `DELETE /api/products/{id}` marca `IsActive = false` sin eliminar registros físicos, preservando la integridad referencial con `InventoryLedger` y `SaleItems`; `GET /api/products` (por defecto) y `GET /api/inventory` filtran únicamente productos con `IsActive == true`.
 - **`StoreInventory` (`xmin`):** Columna del sistema PostgreSQL `xmin` mapeada como token de concurrencia optimista (`IsRowVersion()`) junto con índice único `(StoreId, ProductId)` y restricción `CHECK (QuantityOnHand >= 0)`.
 - **`InventoryLedger` (Kardex Inmutable):** Registro append-only de cada variación de inventario; almacena saldo previo, delta, saldo posterior, tipo de movimiento, folio de referencia y `StoreId`.
 - **`CashRegisterSession`:** Índice único filtrado en PostgreSQL garantizando como máximo **una** sesión en estado `Open` por `StoreId` simultáneamente.
@@ -276,10 +293,13 @@ Todos los endpoints están documentados en Swagger/OpenAPI (`/swagger`).
 | :--- | :--- | :--- |
 | **Stores** | `GET /api/stores` | Lista todas las sucursales activas (`Tienda 1 - Centro`, `Tienda 2 - Norte`). |
 | **Stores** | `GET /api/stores/{id}` | Obtiene el detalle de una sucursal específica. |
-| **Products** | `GET /api/products?storeId=&search=&category=` | Lista el catálogo; si recibe `storeId`, adjunta el stock de esa sucursal. |
-| **Products** | `POST /api/products` | Crea un producto nuevo en catálogo e inicializa su registro de inventario en todas las sucursales. |
-| **Products** | `PUT /api/products/{id}` | Actualiza nombre, categoría, costo de compra o precio de venta. |
-| **Inventory** | `GET /api/inventory?storeId=&search=&lowStockOnly=` | Consulta existencias exclusivas de una sucursal. |
+| **Categories** | `GET /api/categories` | Lista las categorías activas ordenadas alfabéticamente. |
+| **Categories** | `POST /api/categories` | Registra una categoría nueva validando unicidad (retorna `409 Conflict` si ya existe). |
+| **Products** | `GET /api/products?storeId=&search=&categoryId=&category=` | Lista el catálogo activo (`IsActive == true`); si recibe `storeId`, adjunta el stock de esa sucursal. |
+| **Products** | `POST /api/products` | Crea un producto nuevo asignando `SKU` autoincremental (`ProductSkuSeq`), vinculando `CategoryId` obligatorio e inicializando su inventario por sucursal. |
+| **Products** | `PUT` / `PATCH /api/products/{id}` | Actualiza `Name`, `CategoryId` y/o datos comerciales de un producto. |
+| **Products** | `DELETE /api/products/{id}` | Ejecuta borrado lógico (`IsActive = false`) preservando `InventoryLedger` y `Sales`. |
+| **Inventory** | `GET /api/inventory?storeId=&search=&categoryId=&lowStockOnly=` | Consulta existencias exclusivas de una sucursal filtrando únicamente productos activos (`IsActive == true`). |
 | **Inventory** | `POST /api/inventory/restock` | Reabastece stock de un SKU en una sucursal y registra `Restock` en `InventoryLedger`. |
 | **Inventory** | `POST /api/inventory/adjust` | Realiza ajuste manual de inventario en una sucursal y registra `Adjustment` en `InventoryLedger`. |
 | **Inventory** | `GET /api/inventory/ledger?storeId=&productId=&limit=` | Consulta el kardex inmutable (`InventoryLedger`) filtrado por sucursal. |

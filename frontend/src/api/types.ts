@@ -22,11 +22,23 @@ export interface StoreDto {
   createdAt: string;
 }
 
+export interface CategoryDto {
+  id: string;
+  name: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface CreateCategoryRequest {
+  name: string;
+}
+
 export interface ProductDto {
   id: string;
   sku: string;
   name: string;
   description: string | null;
+  categoryId: string;
   category: string;
   costPrice: number;
   salePrice: number;
@@ -38,14 +50,22 @@ export interface ProductDto {
 }
 
 export interface CreateProductRequest {
-  sku: string;
   name: string;
   description?: string | null;
-  category: string;
+  categoryId: string;
   costPrice: number;
   salePrice: number;
   reorderPoint?: number;
   initialStockByStore?: Record<string, number>;
+}
+
+export interface UpdateProductRequest {
+  name: string;
+  categoryId?: string;
+  description?: string | null;
+  costPrice?: number;
+  salePrice?: number;
+  isActive?: boolean;
 }
 
 export interface StoreInventoryDto {
@@ -55,6 +75,7 @@ export interface StoreInventoryDto {
   productId: string;
   sku: string;
   productName: string;
+  categoryId: string;
   category: string;
   costPrice: number;
   salePrice: number;
